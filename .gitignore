@@ -1,0 +1,10 @@
+.env
+.env.*
+.local/
+.venv/
+__pycache__/
+*.safetensors
+*.pt
+*.pth
+*.onnx
+*.sqlite*
