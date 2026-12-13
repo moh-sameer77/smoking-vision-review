@@ -1,0 +1,80 @@
+name: Vision CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vision-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Docker build and vision checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Check out a clean copy
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Build the image
+        run: docker build --pull -t smoking-vision:ci .
+      - name: Run all tests as the container user
+        run: |
+          docker run --rm --mount "type=bind,src=$GITHUB_WORKSPACE,dst=/tests,readonly" \
+            -w /tests --entrypoint python smoking-vision:ci -B -m unittest -v
+          docker run --rm --entrypoint python smoking-vision:ci \
+            -c 'import os; assert os.geteuid() != 0'
+      - name: Smoke-test real vision inference in Docker
+        if: github.event_name != 'pull_request'
+        shell: bash
+        run: |
+          set -euo pipefail
+          model_dir="$RUNNER_TEMP/smoking-model"
+          install -d -m 0755 "$model_dir"
+          docker run --rm --user "$(id -u):$(id -g)" \
+            --mount "type=bind,src=$model_dir,dst=/models" \
+            --entrypoint python smoking-vision:ci /app/vision.py --model-dir /models download
+          chmod -R a+rX "$model_dir"
+          export VISION_API_KEY
+          VISION_API_KEY="$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')"
+          container="$(docker run -d --rm -p 127.0.0.1:8871:8000 -e VISION_API_KEY \
+            -e VISION_MODEL_DIR=/models --mount "type=bind,src=$model_dir,dst=/models,readonly" \
+            --tmpfs /app/.local:rw,nosuid,nodev,size=32m,uid=10001,gid=10001,mode=0700 smoking-vision:ci)"
+          trap 'docker rm -f "$container" >/dev/null 2>&1 || true' EXIT
+          if ! curl -fsS --retry 20 --retry-connrefused --retry-delay 2 --max-time 4 http://127.0.0.1:8871/health; then
+            docker logs "$container"
+            exit 1
+          fi
+          python3 - <<'PY'
+          import json, os, struct, urllib.request, uuid, zlib
+
+          def chunk(kind, data):
+              return struct.pack("!I", len(data)) + kind + data + struct.pack("!I", zlib.crc32(kind + data))
+
+          size = 32
+          pixels = (b"\x00" + bytes([110, 130, 150]) * size) * size
+          png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack("!2I5B", size, size, 8, 2, 0, 0, 0))
+          png += chunk(b"IDAT", zlib.compress(pixels)) + chunk(b"IEND", b"")
+          headers = {"Content-Type": "image/png", "X-API-Key": os.environ["VISION_API_KEY"],
+                     "X-Frame-Id": str(uuid.uuid4()), "X-Stream": "ci-test"}
+          endpoint = "http://127.0.0.1:8871/v1/frames"
+
+          def predict():
+              req = urllib.request.Request(endpoint, data=png, headers=headers)
+              with urllib.request.urlopen(req, timeout=40) as res:
+                  return json.load(res)
+
+          result = predict()
+          assert 0 <= result["smoking_score"] <= 1
+          assert len(result["checkpoint_sha256"]) == 64
+          assert result["review_id"] is None
+          assert result == predict(), "The retry should not count a second frame"
+          print("Verified real inference and an idempotent retry in the clean container.")
+          PY
