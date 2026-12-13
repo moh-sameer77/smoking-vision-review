@@ -9,6 +9,12 @@ local image or FFmpeg clip
     → human confirms or dismisses
 ```
 
+[![Vision CI](https://github.com/moh-sameer77/smoking-vision-review/actions/workflows/ci.yml/badge.svg)](https://github.com/moh-sameer77/smoking-vision-review/actions/workflows/ci.yml)
+
+## Watch the 60-second walkthrough
+
+[Open the walkthrough video](walkthrough.mp4). It shows three real CPU-model predictions from the authenticated API and a separately labeled test of the human review workflow. The photo inputs are [a 1942 Ministry of Information photograph](https://commons.wikimedia.org/wiki/File:The_work_of_the_Ministry_of_Information_during_the_Second_World_War-_Photographs_For_Publication,_UK,_1942_D8987.jpg) and [Cigarette smoking by Paolo Neo](https://commons.wikimedia.org/wiki/File:Cigarette_smoking.jpg), both listed as public domain on Wikimedia Commons. The third input is a generated solid-color control. All three examples scored in the uncertain range and opened no review; this is not an accuracy benchmark.
+
 ## Quick start
 
 Use Python 3.12. On Linux, install the CPU build of PyTorch. On Apple Silicon, use the standard `pip install torch==2.10.0` wheel instead.
@@ -64,7 +70,7 @@ docker run --rm -p 127.0.0.1:8000:8000 \
 
 Model: [`dima806/smoker_image_classification`](https://huggingface.co/dima806/smoker_image_classification) at revision `67cbfeb021ded4845afef0d914f10d4f720c3772` (publisher labels it Apache-2.0). It is a third-party image-level ViT classifier; the project does not train or redistribute it. Softmax scores are not calibrated probabilities and do not establish what a particular person did.
 
-The automated suite covers access control, decoding, idempotency, timing, manual review, retention, and evaluation counts. A local run loaded the real pinned checkpoint and processed three frames from an FFmpeg-generated test pattern through the authenticated API. That checks the plumbing, **not recognition accuracy**. The container recipe is provided for reproducible setup; it was not executed in the build environment.
+The automated suite covers access control, decoding, idempotency, timing, manual review, retention, and evaluation counts. A local run loaded the real pinned checkpoint and processed three frames from an FFmpeg-generated test pattern through the authenticated API. That checks the plumbing, **not recognition accuracy**. [GitHub Actions verified](https://github.com/moh-sameer77/smoking-vision-review/actions/runs/49103866140) a clean Docker build, all six tests as a non-root user, and a genuine model inference and retry inside the running container. The checks run automatically on new changes.
 
 To evaluate an authorized holdout, create a CSV with columns `path,label` (path relative to the CSV; label `1` for visible smoking action, `0` otherwise), and run:
 
